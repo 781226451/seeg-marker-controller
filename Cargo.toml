@@ -11,6 +11,13 @@ single-instance = "0.3.3"
 [build-dependencies]
 slint-build = "1.15.1"
 
-
 [dev-dependencies]
 slint = {version = "1.15.1"}
+
+[profile.release]
+strip = true
+lto = true
+
+[[bin]]
+name = "seeg-marker-controller"
+path = "src/main.rs"
