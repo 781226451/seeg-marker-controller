@@ -1,0 +1,12 @@
+[package]
+name = "seeg-marker-controller"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+slint = {version = "1.15.1"}
+serialport = {version = "4.9.0"}
+
+
+[dev-dependencies]
+slint = {version = "1.15.1"}

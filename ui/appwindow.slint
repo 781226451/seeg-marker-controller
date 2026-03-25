@@ -1,0 +1,97 @@
+import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "Serial Port Controller";
+    preferred-width: 500px;
+    preferred-height: 200px;
+
+    in-out property <[string]> serial-ports: [];
+    in-out property <string> selected-port: "";
+    in-out property <bool> is-connected: false;
+    in-out property <string> udp-ip: "127.0.0.1";
+    in-out property <string> udp-port: "9000";
+    in-out property <bool> udp-confirmed: false;
+
+    callback refresh-ports();
+    callback connect-port();
+    callback confirm-udp();
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 20px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+
+            Text {
+                text: "Serial:";
+                vertical-alignment: center;
+                width: 50px;
+            }
+
+            ComboBox {
+                model: serial-ports;
+                current-value <=> selected-port;
+                width: 250px;
+                enabled: !is-connected;
+            }
+
+            Button {
+                text: "Refresh";
+                width: 80px;
+                enabled: !is-connected;
+                clicked => {
+                    refresh-ports();
+                }
+            }
+
+            Button {
+                text: is-connected ? "Disconnect" : "Connect";
+                width: 80px;
+                clicked => {
+                    connect-port();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+
+            Text {
+                text: "UDP IP:";
+                vertical-alignment: center;
+                width: 50px;
+            }
+
+            LineEdit {
+                text <=> udp-ip;
+                width: 120px;
+                placeholder-text: "IP Address";
+                enabled: !udp-confirmed;
+            }
+
+            Text {
+                text: "Port:";
+                vertical-alignment: center;
+                width: 40px;
+            }
+
+            LineEdit {
+                text <=> udp-port;
+                width: 80px;
+                placeholder-text: "Port";
+                enabled: !udp-confirmed;
+            }
+
+            Button {
+                text: udp-confirmed ? "Edit" : "Confirm";
+                width: 80px;
+                clicked => {
+                    confirm-udp();
+                }
+            }
+        }
+    }
+}
