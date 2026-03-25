@@ -8,25 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::net::UdpSocket;
 use std::io::Write;
-
-#[cfg(windows)]
-use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
-#[cfg(windows)]
-use windows::Win32::Foundation::{WAIT_OBJECT_0, GetLastError, ERROR_ALREADY_EXISTS};
-#[cfg(windows)]
-use windows::core::PWSTR;
+use single_instance::SingleInstance;
 
 const BAUD_RATE: u32 = 115200;
-const APP_MUTEX_NAME: &str = "Global\\SeegMarkerControllerSingleInstance";
 
 fn main() -> Result<(), slint::PlatformError> {
     // 单例检查
-    #[cfg(windows)]
-    {
-        if !acquire_single_instance() {
-            eprintln!("Application is already running!");
-            std::process::exit(1);
-        }
+    let instance = SingleInstance::new("seeg-marker-controller").unwrap();
+    if !instance.is_single() {
+        eprintln!("Application is already running!");
+        std::process::exit(1);
     }
 
     let ui = AppWindow::new()?;
@@ -289,40 +280,5 @@ fn validate_port(port: &str) -> Result<u16, String> {
             }
         }
         Err(_) => Err("Invalid port number format".to_string())
-    }
-}
-
-#[cfg(windows)]
-fn acquire_single_instance() -> bool {
-    unsafe {
-        // 转换字符串为 UTF-16
-        let mut mutex_name: Vec<u16> = APP_MUTEX_NAME.encode_utf16().collect();
-        mutex_name.push(0); // null terminator
-
-        let mutex = CreateMutexW(
-            None,
-            true, // initial owner
-            PWSTR(mutex_name.as_mut_ptr())
-        );
-
-        match mutex {
-            Ok(_handle) => {
-                // 检查是否是因为已存在而失败
-                let error = GetLastError();
-                if error == ERROR_ALREADY_EXISTS {
-                    println!("Mutex already exists - another instance is running");
-                    return false;
-                }
-                // 成功创建互斥锁,这是第一个实例
-                println!("Single instance mutex acquired");
-                // 注意: handle 会在程序退出时自动释放
-                std::mem::forget(_handle); // 保持 mutex 直到程序结束
-                true
-            }
-            Err(e) => {
-                eprintln!("Failed to create mutex: {:?}", e);
-                false
-            }
-        }
     }
 }
