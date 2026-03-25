@@ -233,7 +233,7 @@ fn get_serial_ports() -> Vec<slint::SharedString> {
 }
 
 fn connect_serial_port(port_name: &str) -> Result<Box<dyn SerialPort>, serialport::Error> {
-    let mut port = serialport::new(port_name, BAUD_RATE)
+    let port = serialport::new(port_name, BAUD_RATE)
         .timeout(std::time::Duration::from_millis(100))  // 缩短写入超时
         .data_bits(serialport::DataBits::Eight)
         .stop_bits(serialport::StopBits::One)
