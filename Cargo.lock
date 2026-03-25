@@ -4056,6 +4056,7 @@ dependencies = [
  "serialport",
  "slint",
  "slint-build",
+ "windows 0.61.3",
 ]
 
 [[package]]
