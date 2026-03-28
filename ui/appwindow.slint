@@ -11,11 +11,15 @@ export component AppWindow inherits Window {
     in-out property <bool> lsl-connected: false;
     in-out property <[string]> lsl-data-list: [];
     in-out property <bool> lsl-data-expanded: true;
+    in-out property <bool> show-context-menu: false;
+    in-out property <length> context-menu-x: 0px;
+    in-out property <length> context-menu-y: 0px;
 
     callback refresh-ports();
     callback connect-port();
     callback connect-lsl();
     callback clear-lsl-data();
+
 
     VerticalLayout {
         padding: 20px;
@@ -116,14 +120,6 @@ export component AppWindow inherits Window {
                     font-size: 12px;
                     vertical-alignment: center;
                 }
-
-                Button {
-                    text: "清除";
-                    width: 60px;
-                    clicked => {
-                        clear-lsl-data();
-                    }
-                }
             }
 
              if lsl-data-expanded: Rectangle {
@@ -134,27 +130,69 @@ export component AppWindow inherits Window {
                 horizontal-stretch: 1;
                 vertical-stretch: 1;
 
-                TouchArea {
+                data-area := TouchArea {
                     mouse-cursor: MouseCursor.default;
 
                     pointer-event(event) => {
                         if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
-                            clear-lsl-data();
+                            context-menu-x = self.mouse-x;
+                            context-menu-y = self.mouse-y;
+                            show-context-menu = true;
+                        } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            show-context-menu = false;
+                        }
+                    }
+
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 5px;
+                            spacing: 3px;
+
+                            for item in lsl-data-list: Text {
+                                text: item;
+                                font-family: "Consolas, monospace";
+                                font-size: 14px;
+                                height: 20px;
+                                color: #333;
+                            }
                         }
                     }
                 }
 
-                ScrollView {
-                    VerticalLayout {
-                        padding: 5px;
-                        spacing: 3px;
+                // 右键上下文菜单
+                if show-context-menu: Rectangle {
+                    x: context-menu-x;
+                    y: context-menu-y;
+                    width: 100px;
+                    height: 32px;
+                    background: white;
+                    border-width: 1px;
+                    border-color: #999;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-color: #00000040;
 
-                        for item in lsl-data-list: Text {
-                            text: item;
-                            font-family: "Consolas, monospace";
-                            font-size: 14px;
-                            height: 20px;
-                            color: #333;
+                    VerticalLayout {
+                        padding: 2px;
+
+                        Rectangle {
+                            height: 28px;
+                            background: ta-clear-menu.has-hover ? #e5f3ff : transparent;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                Text {
+                                    text: "清除数据";
+                                    vertical-alignment: center;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            ta-clear-menu := TouchArea {
+                                clicked => {
+                                    clear-lsl-data();
+                                    show-context-menu = false;
+                                }
+                            }
                         }
                     }
                 }
