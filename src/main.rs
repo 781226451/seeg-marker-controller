@@ -228,15 +228,25 @@ fn main() -> Result<(), slint::PlatformError> {
 
             *lsl_should_stop_clone.borrow_mut() = None;
         } else {
-            // Connect mode - validate and start LSL thread
-            let stream_name = ui.get_lsl_stream_name().to_string();
+            // Connect mode - 连接到选中的 outlets
+            let outlets_model = ui.get_lsl_outlets();
+            let mut selected_source_ids = Vec::new();
 
-            if stream_name.is_empty() {
-                println!("Error: Please enter an LSL stream name");
+            // 收集选中的 source IDs
+            for i in 0..outlets_model.row_count() {
+                if let Some(outlet) = outlets_model.row_data(i) {
+                    if outlet.selected {
+                        selected_source_ids.push(outlet.source_id.to_string());
+                    }
+                }
+            }
+
+            if selected_source_ids.is_empty() {
+                println!("Error: Please select at least one LSL outlet");
                 return;
             }
 
-            println!("Starting LSL with stream name: {}", stream_name);
+            println!("Connecting to {} selected outlets", selected_source_ids.len());
 
             // 清除历史记录
             let empty_model = std::rc::Rc::new(slint::VecModel::<slint::SharedString>::default());
@@ -246,20 +256,51 @@ fn main() -> Result<(), slint::PlatformError> {
             let stop_flag = Arc::new(AtomicBool::new(false));
             *lsl_should_stop_clone.borrow_mut() = Some(stop_flag.clone());
 
-            // 单LSL线程: 扫描streams + 管理inlets + 接收数据
+            // LSL线程: 连接到选中的 outlets 并接收数据
             let tx_clone = tx.clone();
             let ui_weak_for_lsl = ui.as_weak();
+            let stream_type = ui.get_lsl_stream_name().to_string();
+
             let handle = thread::spawn(move || {
-                println!("[LSL Thread] Started, monitoring for streams: {}", stream_name);
+                println!("[LSL Thread] Started, connecting to selected outlets");
 
                 // inlet列表: 存储(inlet, source_id)
                 let mut inlets: Vec<(StreamInlet, String)> = Vec::new();
-                // 记录已知的source_id
-                let mut known_sources: std::collections::HashSet<String> = std::collections::HashSet::new();
-                // 扫描计数器，每隔N个循环扫描一次
-                let mut scan_counter = 0;
-                const SCAN_INTERVAL: u32 = 50; // 每50次循环(约500ms)扫描一次
 
+                // 扫描所有 LSL 流并连接到选中的
+                match resolve_byprop("type", &stream_type, 10, 1.0) {
+                    Ok(results) => {
+                        for stream_info in results {
+                            let source_id = stream_info.source_id();
+
+                            // 只连接到选中的 outlets
+                            if selected_source_ids.contains(&source_id) {
+                                match StreamInlet::new(&stream_info, 360, 0, true) {
+                                    Ok(inlet) => {
+                                        println!("[LSL Thread] Created inlet for source: {}", source_id);
+                                        inlets.push((inlet, source_id));
+                                    }
+                                    Err(e) => {
+                                        println!("[LSL Thread] Failed to create inlet for {}: {:?}", source_id, e);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        println!("[LSL Thread] Failed to resolve streams: {:?}", e);
+                        return;
+                    }
+                }
+
+                if inlets.is_empty() {
+                    println!("[LSL Thread] No inlets created, exiting");
+                    return;
+                }
+
+                println!("[LSL Thread] Connected to {} inlets", inlets.len());
+
+                // 接收数据循环
                 loop {
                     // 检查停止标志
                     if stop_flag.load(Ordering::Relaxed) {
@@ -267,44 +308,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         break;
                     }
 
-                    // 定期扫描新的LSL流
-                    // 使用type搜索更精确（避免name="1"这种通用名称的冲突）
-                    if scan_counter == 0 {
-                        match resolve_byprop("type", &stream_name, 10, 0.1) {
-                            Ok(results) if !results.is_empty() => {
-                                for stream_info in results {
-                                    let source_id = stream_info.source_id();
-
-                                    // 检查是否是新的stream
-                                    if !known_sources.contains(&source_id) {
-                                        // 创建inlet
-                                        match StreamInlet::new(&stream_info, 360, 0, true) {
-                                            Ok(inlet) => {
-                                                println!("[LSL Thread] Created inlet for source: {}", source_id);
-                                                known_sources.insert(source_id.clone());
-                                                inlets.push((inlet, source_id));
-                                            }
-                                            Err(e) => {
-                                                println!("[LSL Thread] Failed to create inlet for {}: {:?}", source_id, e);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Ok(_) => {
-                                // 没找到流
-                            }
-                            Err(e) => {
-                                println!("[LSL Thread] Resolve error: {:?}", e);
-                            }
-                        }
-                    }
-                    scan_counter = (scan_counter + 1) % SCAN_INTERVAL;
-
                     // 轮询所有inlet检测数据（使用0超时进行无阻塞检查）
                     for (inlet, source_id) in &inlets {
-                        // Python端使用cf_int8，尝试接收i8类型
-                        // 注意：LSL会自动转换类型，也可以用f32接收
                         let result: Result<(Vec<f32>, f64), _> = inlet.pull_sample(0.0);
                         match result {
                             Ok((sample, _timestamp)) => {
