@@ -139,6 +139,69 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_lsl_data_list(empty_model.into());
     });
 
+    // LSL outlets scan handler
+    let ui_weak = ui.as_weak();
+    ui.on_scan_lsl_outlets(move || {
+        let ui = ui_weak.unwrap();
+        let stream_type = ui.get_lsl_stream_name().to_string();
+
+        if stream_type.is_empty() {
+            println!("Warning: Please enter an LSL stream type to scan");
+            return;
+        }
+
+        println!("Scanning for LSL streams with type: {}", stream_type);
+
+        // 扫描 LSL outlets
+        match resolve_byprop("type", &stream_type, 10, 1.0) {
+            Ok(results) => {
+                println!("Found {} LSL outlets", results.len());
+                let mut outlets_vec = Vec::new();
+
+                for stream_info in results {
+                    let outlet = LslOutlet {
+                        name: stream_info.source_id().clone().into(),  // 使用 source_id 作为名称
+                        r#type: "Markers".into(),  // 暂时硬编码类型
+                        source_id: stream_info.source_id().into(),
+                        selected: false,
+                    };
+                    outlets_vec.push(outlet);
+                }
+
+                let outlets_model = std::rc::Rc::new(slint::VecModel::from(outlets_vec));
+                ui.set_lsl_outlets(outlets_model.into());
+            }
+            Err(e) => {
+                println!("Error scanning LSL outlets: {:?}", e);
+            }
+        }
+    });
+
+    // Toggle outlet selection handler
+    let ui_weak = ui.as_weak();
+    ui.on_toggle_outlet_selection(move |index| {
+        let ui = ui_weak.unwrap();
+        let outlets_model = ui.get_lsl_outlets();
+
+        if let Some(mut outlet) = outlets_model.row_data(index as usize) {
+            outlet.selected = !outlet.selected;
+
+            // 更新模型
+            let count = outlets_model.row_count();
+            let mut outlets_vec = Vec::new();
+            for i in 0..count {
+                if i == index as usize {
+                    outlets_vec.push(outlet.clone());
+                } else {
+                    outlets_vec.push(outlets_model.row_data(i).unwrap());
+                }
+            }
+
+            let new_model = std::rc::Rc::new(slint::VecModel::from(outlets_vec));
+            ui.set_lsl_outlets(new_model.into());
+        }
+    });
+
     // LSL connection handler
     let ui_weak = ui.as_weak();
     let lsl_thread_clone = lsl_thread_handle.clone();

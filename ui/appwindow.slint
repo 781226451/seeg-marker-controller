@@ -1,4 +1,11 @@
-import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ScrollView, CheckBox } from "std-widgets.slint";
+
+struct LslOutlet {
+    name: string,
+    type: string,
+    source-id: string,
+    selected: bool,
+}
 
 export component AppWindow inherits Window {
     title: "Serial Port Controller";
@@ -14,11 +21,15 @@ export component AppWindow inherits Window {
     in-out property <bool> show-context-menu: false;
     in-out property <length> context-menu-x: 0px;
     in-out property <length> context-menu-y: 0px;
+    in-out property <[LslOutlet]> lsl-outlets: [];
+    in-out property <bool> lsl-outlets-expanded: false;
 
     callback refresh-ports();
     callback connect-port();
     callback connect-lsl();
     callback clear-lsl-data();
+    callback scan-lsl-outlets();
+    callback toggle-outlet-selection(int);
 
 
     VerticalLayout {
@@ -81,10 +92,87 @@ export component AppWindow inherits Window {
             }
 
             Button {
+                text: "Scan";
+                width: 60px;
+                enabled: !lsl-connected;
+                clicked => {
+                    scan-lsl-outlets();
+                }
+            }
+
+            Button {
                 text: lsl-connected ? "Disconnect" : "Connect";
                 width: 80px;
                 clicked => {
                     connect-lsl();
+                }
+            }
+        }
+
+        // LSL Outlets 扫描列表
+        VerticalLayout {
+            spacing: 5px;
+            vertical-stretch: 0;
+
+            HorizontalLayout {
+                spacing: 10px;
+
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+
+                    Image {
+                        source: lsl-outlets-expanded ? @image-url("../assets/icons/down.png") : @image-url("../assets/icons/up.png");
+                        width: 20px;
+                        height: 20px;
+                        image-fit: contain;
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            lsl-outlets-expanded = !lsl-outlets-expanded;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "Available LSL Outlets (" + lsl-outlets.length + "):";
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+
+            if lsl-outlets-expanded: Rectangle {
+                visible: lsl-outlets-expanded;
+                border-width: 1px;
+                border-color: #ccc;
+                background: white;
+                height: 150px;
+
+                ScrollView {
+                    VerticalLayout {
+                        padding: 5px;
+                        spacing: 5px;
+
+                        for outlet[index] in lsl-outlets: HorizontalLayout {
+                            spacing: 10px;
+                            height: 25px;
+
+                            CheckBox {
+                                checked: outlet.selected;
+                                toggled => {
+                                    toggle-outlet-selection(index);
+                                }
+                            }
+
+                            Text {
+                                text: outlet.name + " (" + outlet.type + ") - " + outlet.source-id;
+                                vertical-alignment: center;
+                                font-size: 12px;
+                                color: #333;
+                            }
+                        }
+                    }
                 }
             }
         }
