@@ -7,6 +7,8 @@ edition = "2024"
 slint = {version = "1.15.1"}
 serialport = {version = "4.9.0"}
 single-instance = "0.3.3"
+lsl = {version = "0.1.1"}
+chrono = "0.4"
 
 [build-dependencies]
 slint-build = "1.15.1"

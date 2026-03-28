@@ -7,10 +7,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Sender, Receiver};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::net::UdpSocket;
+use lsl::{StreamInlet, Pullable, resolve_byprop};
 use std::io::Write;
 use single_instance::SingleInstance;
+use slint::Model;
 
 const BAUD_RATE: u32 = 115200;
 
@@ -24,11 +26,12 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui = AppWindow::new()?;
 
-    // 创建通道用于UDP接收线程到串口发送线程的通信
+    // 创建通道用于LSL接收线程到串口发送线程的通信
     let (tx, rx): (Sender<u8>, Receiver<u8>) = mpsc::channel();
 
-    // UDP接收线程控制
-    let udp_thread_handle: Rc<RefCell<Option<thread::JoinHandle<()>>>> = Rc::new(RefCell::new(None));
+    // LSL线程控制（单线程：扫描+接收）
+    let lsl_thread_handle: Rc<RefCell<Option<thread::JoinHandle<()>>>> = Rc::new(RefCell::new(None));
+    let lsl_should_stop: Rc<RefCell<Option<Arc<AtomicBool>>>> = Rc::new(RefCell::new(None));
 
     // 串口发送线程 - 使用Arc<Mutex>共享串口对象
     let serial_port = Arc::new(Mutex::new(None::<Box<dyn SerialPort>>));
@@ -128,92 +131,174 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // UDP configuration confirmation
+    // Clear LSL data handler
     let ui_weak = ui.as_weak();
-    let udp_thread_handle_clone = udp_thread_handle.clone();
-    ui.on_confirm_udp(move || {
+    ui.on_clear_lsl_data(move || {
         let ui = ui_weak.unwrap();
-        let is_confirmed = ui.get_udp_confirmed();
+        let empty_model = std::rc::Rc::new(slint::VecModel::<slint::SharedString>::default());
+        ui.set_lsl_data_list(empty_model.into());
+    });
 
-        if is_confirmed {
-            // Edit mode - enable editing and stop UDP thread
-            ui.set_udp_confirmed(false);
-            println!("UDP configuration edit mode enabled");
+    // LSL connection handler
+    let ui_weak = ui.as_weak();
+    let lsl_thread_clone = lsl_thread_handle.clone();
+    let lsl_should_stop_clone = lsl_should_stop.clone();
+    ui.on_connect_lsl(move || {
+        let ui = ui_weak.unwrap();
+        let is_connected = ui.get_lsl_connected();
 
-            // Stop the UDP receiver thread if running
-            if let Some(handle) = udp_thread_handle_clone.borrow_mut().take() {
-                drop(handle); // Thread will stop when socket operation times out
-                println!("UDP receiver thread stopped");
+        if is_connected {
+            // Disconnect mode - stop LSL thread
+            ui.set_lsl_connected(false);
+            println!("Disconnecting LSL streams");
+
+            // 设置停止标志
+            if let Some(stop_flag) = lsl_should_stop_clone.borrow().as_ref() {
+                stop_flag.store(true, Ordering::Relaxed);
             }
+
+            // Stop LSL thread
+            if let Some(handle) = lsl_thread_clone.borrow_mut().take() {
+                handle.join().ok();
+                println!("LSL thread stopped");
+            }
+
+            *lsl_should_stop_clone.borrow_mut() = None;
         } else {
-            // Confirm mode - validate and lock
-            let ip = ui.get_udp_ip().to_string();
-            let port = ui.get_udp_port().to_string();
+            // Connect mode - validate and start LSL thread
+            let stream_name = ui.get_lsl_stream_name().to_string();
 
-            println!("UDP Configuration - IP: {}, Port: {}", ip, port);
-
-            // Validate IP address
-            if !validate_ip_address(&ip) {
-                println!("Error: Invalid IP address format. Please enter a valid IPv4 address (e.g., 192.168.1.1)");
+            if stream_name.is_empty() {
+                println!("Error: Please enter an LSL stream name");
                 return;
             }
 
-            // Validate port number
-            match validate_port(&port) {
-                Ok(port_num) => {
-                    println!("UDP configuration successful: {}:{}", ip, port_num);
+            println!("Starting LSL with stream name: {}", stream_name);
 
-                    // Start UDP receiver thread
-                    let bind_addr = format!("{}:{}", ip, port_num);
-                    let tx_clone = tx.clone();
+            // 清除历史记录
+            let empty_model = std::rc::Rc::new(slint::VecModel::<slint::SharedString>::default());
+            ui.set_lsl_data_list(empty_model.into());
 
-                    match UdpSocket::bind(&bind_addr) {
-                        Ok(socket) => {
-                            println!("UDP socket bound to {}", bind_addr);
-                            socket.set_read_timeout(Some(std::time::Duration::from_secs(1))).ok();
+            // 创建停止标志
+            let stop_flag = Arc::new(AtomicBool::new(false));
+            *lsl_should_stop_clone.borrow_mut() = Some(stop_flag.clone());
 
-                            let handle = thread::spawn(move || {
-                                println!("UDP receiver thread started");
-                                let mut buf = [0u8; 1];
+            // 单LSL线程: 扫描streams + 管理inlets + 接收数据
+            let tx_clone = tx.clone();
+            let ui_weak_for_lsl = ui.as_weak();
+            let handle = thread::spawn(move || {
+                println!("[LSL Thread] Started, monitoring for streams: {}", stream_name);
 
-                                loop {
-                                    match socket.recv_from(&mut buf) {
-                                        Ok((size, src)) => {
-                                            if size > 0 {
-                                                let value = buf[0];
-                                                println!("Received UDP value {} from {}", value, src);
-                                                if let Err(e) = tx_clone.send(value) {
-                                                    println!("Failed to send value through channel: {}", e);
-                                                    break;
-                                                }
+                // inlet列表: 存储(inlet, source_id)
+                let mut inlets: Vec<(StreamInlet, String)> = Vec::new();
+                // 记录已知的source_id
+                let mut known_sources: std::collections::HashSet<String> = std::collections::HashSet::new();
+                // 扫描计数器，每隔N个循环扫描一次
+                let mut scan_counter = 0;
+                const SCAN_INTERVAL: u32 = 50; // 每50次循环(约500ms)扫描一次
+
+                loop {
+                    // 检查停止标志
+                    if stop_flag.load(Ordering::Relaxed) {
+                        println!("[LSL Thread] Received stop signal");
+                        break;
+                    }
+
+                    // 定期扫描新的LSL流
+                    // 使用type搜索更精确（避免name="1"这种通用名称的冲突）
+                    if scan_counter == 0 {
+                        match resolve_byprop("type", &stream_name, 10, 0.1) {
+                            Ok(results) if !results.is_empty() => {
+                                for stream_info in results {
+                                    let source_id = stream_info.source_id();
+
+                                    // 检查是否是新的stream
+                                    if !known_sources.contains(&source_id) {
+                                        // 创建inlet
+                                        match StreamInlet::new(&stream_info, 360, 0, true) {
+                                            Ok(inlet) => {
+                                                println!("[LSL Thread] Created inlet for source: {}", source_id);
+                                                known_sources.insert(source_id.clone());
+                                                inlets.push((inlet, source_id));
                                             }
-                                        }
-                                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock ||
-                                                      e.kind() == std::io::ErrorKind::TimedOut => {
-                                            // Timeout, continue loop
-                                            continue;
-                                        }
-                                        Err(e) => {
-                                            println!("UDP receive error: {}", e);
-                                            break;
+                                            Err(e) => {
+                                                println!("[LSL Thread] Failed to create inlet for {}: {:?}", source_id, e);
+                                            }
                                         }
                                     }
                                 }
-                                println!("UDP receiver thread stopped");
-                            });
-
-                            *udp_thread_handle_clone.borrow_mut() = Some(handle);
-                            ui.set_udp_confirmed(true);
-                        }
-                        Err(e) => {
-                            println!("Error: Failed to bind UDP socket: {}", e);
+                            }
+                            Ok(_) => {
+                                // 没找到流
+                            }
+                            Err(e) => {
+                                println!("[LSL Thread] Resolve error: {:?}", e);
+                            }
                         }
                     }
+                    scan_counter = (scan_counter + 1) % SCAN_INTERVAL;
+
+                    // 轮询所有inlet检测数据（使用0超时进行无阻塞检查）
+                    for (inlet, source_id) in &inlets {
+                        // Python端使用cf_int8，尝试接收i8类型
+                        // 注意：LSL会自动转换类型，也可以用f32接收
+                        let result: Result<(Vec<f32>, f64), _> = inlet.pull_sample(0.0);
+                        match result {
+                            Ok((sample, _timestamp)) => {
+                                if sample.is_empty() {
+                                    continue;
+                                }
+                                // Python端是int8，Rust接收为f32后转换为u8
+                                let value = sample[0] as i8 as u8;
+                                println!("[LSL Thread] Received value {} from source {}", value, source_id);
+
+                                // 更新UI显示（FIFO方式，最多10条）
+                                let timestamp = chrono::Local::now().format("%H:%M:%S%.3f").to_string();
+                                let display_text = format!("[{}] Source: {} | Value: {}", timestamp, source_id, value);
+
+                                let ui_weak_clone = ui_weak_for_lsl.clone();
+                                slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = ui_weak_clone.upgrade() {
+                                        // 获取当前列表并转换为Vec
+                                        let current_model = ui.get_lsl_data_list();
+                                        let mut data_vec: Vec<slint::SharedString> = Vec::new();
+
+                                        // 添加新数据到开头
+                                        data_vec.push(slint::SharedString::from(display_text));
+
+                                        // 复制现有数据（最多9条）
+                                        let count = current_model.row_count();
+                                        for i in 0..count.min(9) {
+                                            data_vec.push(current_model.row_data(i).unwrap());
+                                        }
+
+                                        // 更新UI
+                                        let new_model = std::rc::Rc::new(slint::VecModel::from(data_vec));
+                                        ui.set_lsl_data_list(new_model.into());
+                                    }
+                                }).ok();
+
+                                // 发送到串口线程
+                                if let Err(e) = tx_clone.send(value) {
+                                    println!("[LSL Thread] Failed to send to serial: {}", e);
+                                    return; // 退出线程
+                                }
+                            }
+                            Err(_) => {
+                                // 没有数据或超时，继续下一个inlet
+                            }
+                        }
+                    }
+
+                    // 短暂休眠避免CPU过载
+                    thread::sleep(std::time::Duration::from_millis(10));
                 }
-                Err(e) => {
-                    println!("Error: {}", e);
-                }
-            }
+
+                println!("[LSL Thread] Stopped");
+            });
+
+            *lsl_thread_clone.borrow_mut() = Some(handle);
+            ui.set_lsl_connected(true);
         }
     });
 
@@ -252,35 +337,3 @@ fn connect_serial_port(port_name: &str) -> Result<Box<dyn SerialPort>, serialpor
     Ok(port)
 }
 
-fn validate_ip_address(ip: &str) -> bool {
-    let parts: Vec<&str> = ip.split('.').collect();
-
-    if parts.len() != 4 {
-        return false;
-    }
-
-    for part in parts {
-        if let Ok(num) = part.parse::<u16>() {
-            if num > 255 {
-                return false;
-            }
-        } else {
-            return false;
-        }
-    }
-
-    true
-}
-
-fn validate_port(port: &str) -> Result<u16, String> {
-    match port.parse::<u16>() {
-        Ok(port_num) => {
-            if port_num == 0 {
-                Err("Port number must be between 1 and 65535".to_string())
-            } else {
-                Ok(port_num)
-            }
-        }
-        Err(_) => Err("Invalid port number format".to_string())
-    }
-}

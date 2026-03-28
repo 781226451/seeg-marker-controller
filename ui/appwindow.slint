@@ -1,20 +1,21 @@
-import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 
 export component AppWindow inherits Window {
     title: "Serial Port Controller";
     preferred-width: 500px;
-    preferred-height: 200px;
 
     in-out property <[string]> serial-ports: [];
     in-out property <string> selected-port: "";
     in-out property <bool> is-connected: false;
-    in-out property <string> udp-ip: "127.0.0.1";
-    in-out property <string> udp-port: "9000";
-    in-out property <bool> udp-confirmed: false;
+    in-out property <string> lsl-stream-name: "Markers";
+    in-out property <bool> lsl-connected: false;
+    in-out property <[string]> lsl-data-list: [];
+    in-out property <bool> lsl-data-expanded: true;
 
     callback refresh-ports();
     callback connect-port();
-    callback confirm-udp();
+    callback connect-lsl();
+    callback clear-lsl-data();
 
     VerticalLayout {
         padding: 20px;
@@ -23,6 +24,8 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             spacing: 10px;
             alignment: start;
+            vertical-stretch: 0;
+            height: 30px;
 
             Text {
                 text: "Serial:";
@@ -58,38 +61,102 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             spacing: 10px;
             alignment: start;
-
+            vertical-stretch: 0;
+            height: 30px;
             Text {
-                text: "UDP IP:";
+                text: "LSL Type:";
                 vertical-alignment: center;
-                width: 50px;
-            }
-
-            LineEdit {
-                text <=> udp-ip;
-                width: 120px;
-                placeholder-text: "IP Address";
-                enabled: !udp-confirmed;
-            }
-
-            Text {
-                text: "Port:";
-                vertical-alignment: center;
-                width: 40px;
-            }
-
-            LineEdit {
-                text <=> udp-port;
                 width: 80px;
-                placeholder-text: "Port";
-                enabled: !udp-confirmed;
+            }
+
+            LineEdit {
+                text <=> lsl-stream-name;
+                width: 250px;
+                placeholder-text: "Stream Type (e.g., Markers)";
+                enabled: !lsl-connected;
             }
 
             Button {
-                text: udp-confirmed ? "Edit" : "Confirm";
+                text: lsl-connected ? "Disconnect" : "Connect";
                 width: 80px;
                 clicked => {
-                    confirm-udp();
+                    connect-lsl();
+                }
+            }
+        }
+
+        // LSL数据显示区域
+        VerticalLayout {
+            spacing: 5px;
+            vertical-stretch: lsl-data-expanded ? 1 : 0;
+
+            HorizontalLayout {
+                spacing: 10px;
+
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+
+                    Image {
+                        source: lsl-data-expanded ? @image-url("../assets/icons/down.png") : @image-url("../assets/icons/up.png");
+                        width: 20px;
+                        height: 20px;
+                        image-fit: contain;
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            lsl-data-expanded = !lsl-data-expanded;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "LSL Inlet Data (最近10条):";
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+
+                Button {
+                    text: "清除";
+                    width: 60px;
+                    clicked => {
+                        clear-lsl-data();
+                    }
+                }
+            }
+
+             if lsl-data-expanded: Rectangle {
+                visible: lsl-data-expanded;
+                border-width: 1px;
+                border-color: #ccc;
+                background: white;
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+
+                TouchArea {
+                    mouse-cursor: MouseCursor.default;
+
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                            clear-lsl-data();
+                        }
+                    }
+                }
+
+                ScrollView {
+                    VerticalLayout {
+                        padding: 5px;
+                        spacing: 3px;
+
+                        for item in lsl-data-list: Text {
+                            text: item;
+                            font-family: "Consolas, monospace";
+                            font-size: 14px;
+                            height: 20px;
+                            color: #333;
+                        }
+                    }
                 }
             }
         }
