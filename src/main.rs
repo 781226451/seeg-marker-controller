@@ -329,16 +329,18 @@ fn main() -> Result<(), slint::PlatformError> {
                                     if let Some(ui) = ui_weak_clone.upgrade() {
                                         // 获取当前列表并转换为Vec
                                         let current_model = ui.get_lsl_data_list();
+                                        let current_count = current_model.row_count();
                                         let mut data_vec: Vec<slint::SharedString> = Vec::new();
 
-                                        // 添加新数据到开头
-                                        data_vec.push(slint::SharedString::from(display_text));
+                                        // 如果已有10条数据，跳过最早的一条（从索引1开始），保留最新的9条
+                                        let start_index = if current_count >= 10 { 1 } else { 0 };
+                                        data_vec.extend(
+                                            (start_index..current_count)
+                                                .filter_map(|i| current_model.row_data(i))
+                                        );
 
-                                        // 复制现有数据（最多9条）
-                                        let count = current_model.row_count();
-                                        for i in 0..count.min(9) {
-                                            data_vec.push(current_model.row_data(i).unwrap());
-                                        }
+                                        // 添加新数据到末尾
+                                        data_vec.push(slint::SharedString::from(display_text));
 
                                         // 更新UI
                                         let new_model = std::rc::Rc::new(slint::VecModel::from(data_vec));
