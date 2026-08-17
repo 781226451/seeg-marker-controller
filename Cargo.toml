@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 slint = {version = "1.15.1"}
 serialport = {version = "4.9.0"}
-single-instance = "0.3.3"
 lsl = {version = "0.1.1"}
 chrono = "0.4"
 

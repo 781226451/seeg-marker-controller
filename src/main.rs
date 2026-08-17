@@ -11,19 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use lsl::{StreamInlet, Pullable, resolve_byprop};
 use std::io::Write;
-use single_instance::SingleInstance;
 use slint::Model;
 
 const BAUD_RATE: u32 = 115200;
 
 fn main() -> Result<(), slint::PlatformError> {
-    // 单例检查
-    let instance = SingleInstance::new("seeg-marker-controller").unwrap();
-    if !instance.is_single() {
-        eprintln!("Application is already running!");
-        std::process::exit(1);
-    }
-
     let ui = AppWindow::new()?;
 
     // 创建通道用于LSL接收线程到串口发送线程的通信
@@ -406,4 +398,3 @@ fn connect_serial_port(port_name: &str) -> Result<Box<dyn SerialPort>, serialpor
 
     Ok(port)
 }
-
